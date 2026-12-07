@@ -9,7 +9,7 @@ import Foundation
 /// 4. 10921 上仪表下发采集配置与开流请求，10920 上仪表用 114 逐帧"拉"裸 H.264。
 final class PxcConnection: @unchecked Sendable {
     enum Variant: Equatable {
-        case standard, ns150la, ns125la, ns150gx25, yilianTravel, qj600RS, ufr150vvl
+        case standard, ns150la, ns125la, ns150gx25, yilianTravel, qj600RS, ufr150vvl, fordMondeo
 
         var packageName: String? { self == .ns125la || usesWakeProbe ? "com.sundirohonda.app" : nil }
         var skipsEasyConnDiscovery: Bool { self == .ns150la || self == .ns150gx25 }
@@ -148,7 +148,7 @@ final class PxcConnection: @unchecked Sendable {
         // Encoding is a peer protocol field, not a proven 0/2-only enumeration.
         guard body.count >= 4 else { throw TailingError.protocolFailure("仪表媒体配置缺少完整尺寸") }
         let width = Int(body.uint16LE(0)), height = Int(body.uint16LE(2))
-        guard (240...1920).contains(width), (240...1080).contains(height) else {
+        guard (240...4096).contains(width), (240...2160).contains(height) else {
             throw TailingError.protocolFailure("仪表媒体尺寸超出安全范围：\(width)×\(height)")
         }
         let reportedFPS = body.count >= 8 ? body.uint32LE(4) : nil
@@ -159,7 +159,7 @@ final class PxcConnection: @unchecked Sendable {
         let requestedExtension = body.count >= 30 ? body[body.startIndex + 29] : 0
         let extensionFlag: UInt8?
         switch variant {
-        case .standard, .qj600RS, .ns150gx25, .ufr150vvl: extensionFlag = requestedExtension
+        case .standard, .qj600RS, .ns150gx25, .ufr150vvl, .fordMondeo: extensionFlag = requestedExtension
         case .yilianTravel: extensionFlag = nil
         case .ns150la: extensionFlag = nil
         case .ns125la: extensionFlag = requestedExtension == 0 ? nil : requestedExtension
@@ -169,7 +169,7 @@ final class PxcConnection: @unchecked Sendable {
             : MediaSize(width: width & ~1, height: height % 2 == 0 ? height : height + 1, fps: fps)
         let replyEncoder: UInt32
         switch variant {
-        case .standard, .qj600RS, .ns150gx25, .ufr150vvl: replyEncoder = encoder == 0 ? 2 : encoder
+        case .standard, .qj600RS, .ns150gx25, .ufr150vvl, .fordMondeo: replyEncoder = encoder == 0 ? 2 : encoder
         case .ns150la, .ns125la: replyEncoder = 3
         case .yilianTravel: replyEncoder = 0
         }
@@ -222,7 +222,7 @@ final class PxcConnection: @unchecked Sendable {
         defer { condition.unlock() }
         while !closed && failure == nil && (huid == nil || !configured || !mediaStarted || video == nil) {
             if !condition.wait(until: deadline) {
-                if variant.usesWakeProbe {
+                if variant.usesWakeProbe || variant == .fordMondeo {
                     let stages = "身份已回应=\(huid != nil)，媒体已配置=\(configured)，收到开流请求=\(mediaStarted)，视频已回连=\(video != nil)"
                     throw TailingError.timeout("仪表未完成媒体协商（\(stages)），请确认仪表停在「手机互联」页面并退出官方投屏")
                 }
@@ -376,7 +376,7 @@ final class PxcConnection: @unchecked Sendable {
             if variant.usesWakeProbe { log("\(dashboard) 主控制通道握手 0x00010000 → 0x00010001") }
         case Command.channelData:
             try reply(socket, request, payload: Data())
-            guard variant == .ns125la else { break }
+            guard variant == .ns125la || variant == .fordMondeo else { break }
             // 收到 0x00020000 的这条 10922 连接就是 P2C 主动推送通道。
             condition.lock()
             p2cChannel = socket
@@ -395,14 +395,14 @@ final class PxcConnection: @unchecked Sendable {
             log("\(dashboard) 通道热点/鉴权信息 0x000103b0（\(request.payload.count) 字节，已脱敏）→ 回空确认 0x000103b1")
         case Command.checkSN:
             try checkSerialNumber(socket, request)
-        case Command.clientInfoAck where variant == .ns125la:
+        case Command.clientInfoAck where variant == .ns125la || variant == .fordMondeo:
             log("\(dashboard) 仪表下发 0x00010040：\(String(data: request.payload, encoding: .utf8) ?? "")")
             try reply(socket, request, payload: Data())
             log("\(dashboard) → 已回 0x00010041")
         case Command.queryStatus where variant == .qj600RS || variant == .yilianTravel,
              Command.queryTime where variant == .qj600RS || variant == .yilianTravel:
             try travelClockReply(socket, request)
-        case Command.queryTime where variant == .ns125la:
+        case Command.queryTime where variant == .ns125la || variant == .fordMondeo:
             log("\(dashboard) 仪表请求同步时间")
             try reply(socket, request, payload: try Self.queryTimeReply())
         case Command.heartbeat:
@@ -423,9 +423,16 @@ final class PxcConnection: @unchecked Sendable {
         case 0x107a0 where variant == .ufr150vvl, 0x10630 where variant == .ufr150vvl:
             try reply(socket, request, payload: Data())
         default:
-            log(String(format: "\(dashboard) 控制通道未命名命令 0x%08x（%d 字节）",
-                       request.command, request.payload.count))
-            if (variant == .ns125la || variant == .ns150gx25 || variant == .qj600RS || variant == .yilianTravel), Self.needsGenericAck(request.command) {
+            if variant == .fordMondeo {
+                let text = String(data: request.payload, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let hex = request.payload.prefix(32).map { String(format: "%02x", $0) }.joined(separator: " ")
+                let detail = !text.isEmpty ? " 文本=\(text.prefix(120))" : " HEX=[\(hex)]"
+                log(String(format: "\(dashboard) 控制通道未命名命令 0x%08x（%d 字节）", request.command, request.payload.count) + detail)
+            } else {
+                log(String(format: "\(dashboard) 控制通道未命名命令 0x%08x（%d 字节）",
+                           request.command, request.payload.count))
+            }
+            if (variant == .ns125la || variant == .ns150gx25 || variant == .qj600RS || variant == .yilianTravel || variant == .fordMondeo), Self.needsGenericAck(request.command) {
                 try reply(socket, request, payload: Data())
                 log(String(format: "\(dashboard) → 已回 0x%08x", request.command &+ 1))
             }
@@ -551,14 +558,14 @@ final class PxcConnection: @unchecked Sendable {
         ])
     }
 
-    /// 本田：回完采集配置后，在 10922 P2C 通道推 0x000201D0，车机才切到镜像页开始拉帧。
+    /// 本田/福特：回完采集配置后，在 10922 P2C 通道推 0x000201D0，车机切到镜像页开始拉帧。
     private func sendSwitchFront(_ socket: TailingSocket) throws {
         try socket.write(TailingProtocol.control(Command.switchFront, payload: Data()))
         log("\(dashboard) → 已发 0x000201d0 SWITCH_FRONT")
     }
 
     private func reply(_ socket: TailingSocket, _ request: TailingProtocol.Control, payload: Data) throws {
-        let identifier = variant == .ns150gx25 ? request.identifier : 0
+        let identifier = (variant == .ns150gx25 || variant == .fordMondeo) ? request.identifier : 0
         try socket.write(TailingProtocol.control(request.command &+ 1, identifier: identifier, payload: payload))
     }
 
@@ -593,7 +600,7 @@ final class PxcConnection: @unchecked Sendable {
             condition.unlock()
             guard !changed else { throw TailingError.protocolFailure("仪表会话内媒体尺寸发生变化，请重新连接") }
             try socket.write(TailingProtocol.auxiliary(Command.configCapture + 1, token: variant == .yilianTravel ? 0 : request.token, payload: capture.replyPayload))
-            if variant == .ns125la {
+            if variant == .ns125la || variant == .fordMondeo {
                 condition.lock()
                 let target = p2cChannel
                 if target == nil { pendingSwitchFront = true }
@@ -668,7 +675,7 @@ final class PxcConnection: @unchecked Sendable {
         } else if count % 60 == 0 {
             log("\(dashboard) 第 \(count) 帧 \(accessUnit.count) 字节 已送")
         }
-        if count == 1, variant == .ns125la {
+        if count == 1, variant == .ns125la || variant == .fordMondeo {
             condition.lock(); let target = p2cChannel; condition.unlock()
             if let target { try sendSwitchFront(target) }
         }
