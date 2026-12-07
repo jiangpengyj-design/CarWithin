@@ -158,7 +158,7 @@ enum MotorcycleProfile: String, CaseIterable {
     var pxcProfile: CfmotoProfile {
         if self == .fordMondeo {
             return .init(width: 1920, height: 720, fps: 30, bitrate: 8_000_000,
-                         label: title, discoversEasyConn: true, pxcVariant: .standard)
+                         label: title, discoversEasyConn: true, pxcVariant: .fordMondeo)
         }
         if self == .wuyangNWG150 {
             return .init(width: width, height: height, fps: 30, bitrate: 4_000_000,
