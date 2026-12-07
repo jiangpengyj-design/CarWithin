@@ -808,6 +808,18 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         startButton.configuration?.imagePadding = 8
         startButton.configuration?.contentInsets = NSDirectionalEdgeInsets(top: 18, leading: 24, bottom: 18, trailing: 24)
         heroStack.addArrangedSubview(startButton)
+        let trafficButton = UIButton(type: .system)
+        trafficButton.configuration = .tinted()
+        trafficButton.configuration?.cornerStyle = .large
+        trafficButton.configuration?.image = UIImage(systemName: "antenna.radiowaves.left.and.right")
+        trafficButton.configuration?.imagePadding = 6
+        trafficButton.configuration?.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16)
+        trafficButton.setTitle("5G 流量助手（用手机流量）", for: .normal)
+        trafficButton.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            CellularTrafficAssistant.presentGuide(from: self)
+        }, for: .touchUpInside)
+        heroStack.addArrangedSubview(trafficButton)
 
         let browserIcon = UIImageView(image: UIImage(systemName: "globe"))
         browserIcon.tintColor = .systemGreen; browserIcon.contentMode = .scaleAspectFit
