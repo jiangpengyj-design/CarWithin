@@ -21,7 +21,7 @@ import Foundation
 enum BrowserReceiverPage {
     /// Sent with hello/format. An open page from an older app build reloads itself,
     /// because its in-page reconnect would otherwise keep running the old script.
-    static var version: String { "1.0.3-" + (CarWithinLanguage.isEnglish ? "en" : "zh") }
+    static var version: String { "1.0.4-" + (CarWithinLanguage.isEnglish ? "en" : "zh") }
     static var html: Data {
         if CarWithinLanguage.isEnglish,
            let url = Bundle.main.url(forResource: "Receiver.en", withExtension: "html"),
@@ -39,7 +39,7 @@ enum BrowserReceiverPage {
 <title>CarWithin</title>
 <style>
 :root{color-scheme:dark}*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#05070b;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
-main{position:relative;width:100%;height:100%}video,canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;pointer-events:none}
+main{position:relative;width:100%;height:100%}video,canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:transparent;pointer-events:none}body.fill video,body.fill canvas{object-fit:fill}body.has-wp{background-size:cover;background-position:center;background-repeat:no-repeat}
 #touch{position:absolute;inset:0;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 #startPlayback{position:fixed;z-index:5;top:50%;left:50%;transform:translate(-50%,-50%);background:#0a84ff;font-size:17px;padding:12px 20px}
 #top{position:fixed;z-index:3;left:16px;right:16px;top:14px;left:max(16px,env(safe-area-inset-left));right:max(16px,env(safe-area-inset-right));top:max(14px,env(safe-area-inset-top));display:flex;justify-content:space-between;align-items:flex-start;gap:10px;pointer-events:none}
@@ -47,8 +47,8 @@ main{position:relative;width:100%;height:100%}video,canvas{position:absolute;ins
 .toolbar{display:flex;flex-direction:column;align-items:flex-end;gap:8px}.actions{display:flex;gap:8px;align-items:center;justify-content:flex-end;flex-wrap:wrap}.actions>*{white-space:nowrap}button,a.chip{pointer-events:auto;border:0;border-radius:13px;padding:9px 13px;background:rgba(18,24,36,.82);color:#fff;font:inherit;font-size:14px;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);cursor:pointer;text-decoration:none}
 #stats{position:fixed;z-index:3;left:max(16px,env(safe-area-inset-left));top:calc(max(14px,env(safe-area-inset-top)) + 46px);font:12px/1.5 ui-monospace,Menlo,monospace;color:#d1d1d6;white-space:pre}
 .tp{position:fixed;z-index:4;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;border:3px solid rgba(255,255,255,.9);background:rgba(10,132,255,.35);pointer-events:none}
-#status,#fast,#statsButton,#full{transition:opacity .3s,visibility .3s}
-.idle #top:not(:focus-within) :is(#status,#fast,#statsButton,#full){opacity:0;visibility:hidden}
+#status,#fast,#fitBtn,#wpBtn,#statsButton,#full{transition:opacity .3s,visibility .3s}
+.idle #top:not(:focus-within) :is(#status,#fast,#fitBtn,#wpBtn,#statsButton,#full){opacity:0;visibility:hidden}
 .fullscreen :is(#status,.actions,#stats,#startPlayback){display:none}
 .fullscreen #top{justify-content:flex-end}
 [hidden]{display:none!important}
@@ -56,7 +56,7 @@ main{position:relative;width:100%;height:100%}video,canvas{position:absolute;ins
 </head>
 <body><main><video id="video" muted autoplay playsinline disablepictureinpicture disableremoteplayback></video><canvas id="view" hidden></canvas><canvas id="hold" hidden></canvas><div id="touch"></div></main>
 <div id="top"><div id="status" class="badge"><span class="dot"></span><span>正在连接 CarWithin…</span></div><div class="toolbar">
-  <div class="actions"><a id="fast" class="chip" hidden>配置 HTTPS</a><button id="statsButton">统计</button><button id="full">全屏</button></div>
+  <div class="actions"><a id="fast" class="chip" hidden>配置 HTTPS</a><button id="fitBtn">铺满</button><button id="wpBtn">壁纸</button><input id="wpInput" type="file" accept="image/*" hidden><button id="statsButton">统计</button><button id="full">全屏</button></div>
   <button id="enableAudio" hidden>开启声音</button>
 </div></div>
 <div id="stats" class="badge" hidden></div>
@@ -676,6 +676,22 @@ function sendDisplay(){
 probeH265().then(v=>{h265Ok=v;sendDisplay()});
 measureRefresh();
 window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(sendDisplay,1500)});
+
+// ---------- 自定义壁纸与一键铺满 ----------
+const fitBtn=$('#fitBtn'),wpBtn=$('#wpBtn'),wpInput=$('#wpInput');
+function applyFit(on){document.body.classList.toggle('fill',on);fitBtn.textContent=on?'还原比例':'铺满';preference('localStorage','carwithin.fit',on?'1':'0')}
+applyFit(preference('localStorage','carwithin.fit')==='1');
+fitBtn.onclick=()=>applyFit(!document.body.classList.contains('fill'));
+function applyWP(url){
+ if(url){document.body.style.backgroundImage=`url(${url})`;document.body.classList.add('has-wp');preference('localStorage','carwithin.wp',url)}
+ else{document.body.style.backgroundImage='';document.body.classList.remove('has-wp');preference('localStorage','carwithin.wp','')}
+}
+applyWP(preference('localStorage','carwithin.wp')||'');
+wpBtn.onclick=()=>wpInput.click();
+wpInput.onchange=e=>{
+ const f=e.target.files&&e.target.files[0];if(!f)return;
+ const r=new FileReader();r.onload=()=>{applyWP(r.result)};r.readAsDataURL(f);wpInput.value='';
+};
 boot();
 </script></body></html>
 """#.utf8)
